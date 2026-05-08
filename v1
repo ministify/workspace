@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Customized Workspace</title>
+    <style>
+        google-workspace-widget {
+            display: block;
+            position: fixed !important;
+            top: 0 !important;
+            left: 0 !important;
+            width: 100vw !important;
+            height: 100vh !important;
+            z-index: 999999 !important;
+            margin: 0 !important;
+            padding: 0 !important;
+        }
+        body, html { overflow: hidden !important; }
+    </style>
+</head>
+<body>
+
+    <google-workspace-widget></google-workspace-widget>
+
+    <script>
+        class GoogleWorkspaceWidget extends HTMLElement {
+            constructor() {
+                super();
+                this.attachShadow({ mode: 'open' });
+                this.openWindows = {};
+                this.activeAppIds = new Set(); // Persistent tracker for active indicators
+
+                this.shadowRoot.innerHTML = `
+                    <style>
+                        :host * { margin: 0; padding: 0; box-sizing: border-box; }
+                        :host {
+                            display: block; width: 100%; height: 100%;
+                            font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+                            background: radial-gradient(circle at top left, #1e3c72 0%, #2a5298 100%);
+                            overflow: hidden; color: #fff; position: relative;
+                        }
+                        .desktop-environment { height: 100%; display: flex; flex-direction: column; justify-content: space-between; position: relative; }
+                        .top-banner {
+                            position: absolute; top: 0; left: 0; width: 100%; padding: 24px 0;
+                            text-align: center; font-size: 1.2rem; font-weight: 600; letter-spacing: 4px;
+                            text-transform: uppercase; color: rgba(255, 255, 255, 0.95);
+                            background: linear-gradient(to bottom, rgba(0, 0, 0, 0.3) 0%, transparent 100%);
+                            z-index: 100; pointer-events: none; text-shadow: 0 2px 10px rgba(0, 0, 0, 0.3);
+                        }
+                        .google-center {
+                            position: absolute; top: 45%; left: 50%; transform: translate(-50%, -50%);
+                            display: flex; flex-direction: column; align-items: center; width: 100%; max-width: 650px; z-index: 2; padding: 20px;
+                        }
+                        .google-logo { font-size: 5.5rem; font-weight: 500; letter-spacing: -3px; margin-bottom: 30px; display: flex; align-items: center; }
+                        .g-blue { color: #8ab4f8; } .g-red { color: #f28b82; } .g-yellow { color: #fdd663; } .g-green { color: #81c995; }
+                        .search-form { width: 100%; display: flex; flex-direction: column; align-items: center; }
+                        .search-bar {
+                            width: 100%; display: flex; align-items: center; background: rgba(255, 255, 255, 0.95);
+                            border-radius: 30px; padding: 12px 24px; box-shadow: 0 4px 15px rgba(0,0,0,0.2); transition: box-shadow 0.3s;
+                        }
+                        .search-input { flex-grow: 1; border: none; outline: none; font-size: 1.1rem; color: #202124; background: transparent; }
+                        .search-buttons { margin-top: 25px; display: flex; gap: 15px; }
+                        .search-btn {
+                            background: rgba(255, 255, 255, 0.1); backdrop-filter: blur(10px); border: 1px solid rgba(255, 255, 255, 0.2);
+                            color: #e8eaed; padding: 10px 24px; border-radius: 4px; cursor: pointer; transition: all 0.2s;
+                        }
+                        .ai-dock-container { position: absolute; top: 0; left: 0; height: 100%; display: flex; align-items: center; padding-left: 24px; z-index: 10; pointer-events: none; }
+                        .ai-dock {
+                            display: flex; flex-direction: column; gap: 12px; padding: 20px 12px;
+                            background: rgba(255, 255, 255, 0.15); backdrop-filter: blur(30px); border: 1px solid rgba(255, 255, 255, 0.2);
+                            border-radius: 28px; pointer-events: auto;
+                        }
+                        .os-dock-container { position: absolute; bottom: 0; width: 100%; display: flex; justify-content: center; padding-bottom: 24px; z-index: 10; pointer-events: none; }
+                        .os-dock {
+                            display: flex; gap: 12px; padding: 12px 20px; background: rgba(255, 255, 255, 0.15);
+                            backdrop-filter: blur(30px); border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 28px; pointer-events: auto;
+                        }
+                        .dock-item {
+                            position: relative; width: 48px; height: 48px; border-radius: 12px; background-color: #fff;
+                            cursor: pointer; transition: transform 0.2s; display: flex; justify-content: center; align-items: center;
+                        }
+                        .dock-item img { width: 32px; height: 32px; pointer-events: none; }
+                        .dock-item:hover { transform: scale(1.2); }
+                        
+                        /* Active pulse indicator */
+                        .dock-item.active::after {
+                            content: ''; position: absolute; bottom: -8px; left: 50%; transform: translateX(-50%);
+                            width: 6px; height: 6px; background-color: #8ab4f8; border-radius: 50%;
+                            animation: pulse 1.5s infinite;
+                        }
+                        .ai-dock .dock-item.active::after { bottom: 50%; left: -10px; transform: translateY(50%); }
+
+                        @keyframes pulse {
+                            0% { box-shadow: 0 0 0 0 rgba(138, 180, 248, 0.7); }
+                            70% { box-shadow: 0 0 0 6px rgba(138, 180, 248, 0); }
+                            100% { box-shadow: 0 0 0 0 rgba(138, 180, 248, 0); }
+                        }
+
+                        .reset-btn {
+                            position: absolute; bottom: 30px; right: 30px; background: rgba(255, 255, 255, 0.15);
+                            border: 1px solid rgba(255, 255, 255, 0.3); color: white; width: 48px; height: 48px;
+                            border-radius: 50%; cursor: pointer; display: flex; justify-content: center; align-items: center;
+                        }
+                    </style>
+
+                    <div class="desktop-environment">
+                        <div class="top-banner">Customized Workspace</div>
+                        <div class="ai-dock-container"><div class="ai-dock" id="ai-dock"></div></div>
+                        <div class="google-center">
+                            <div class="google-logo"><span class="g-blue">G</span><span class="g-red">o</span><span class="g-yellow">o</span><span class="g-blue">g</span><span class="g-green">l</span><span class="g-red">e</span></div>
+                            <form id="os-search-form" class="search-form">
+                                <div class="search-bar"><input type="text" name="q" class="search-input" autocomplete="off"></div>
+                                <div class="search-buttons">
+                                    <button type="submit" class="search-btn">Google Search</button>
+                                    <button type="button" class="search-btn" id="btn-lucky">I'm Feeling Lucky</button>
+                                </div>
+                            </form>
+                        </div>
+                        <div class="os-dock-container"><div class="os-dock" id="workspace-dock"></div></div>
+                        <button class="reset-btn" id="btn-reset-dock">↺</button>
+                    </div>
+                `;
+            }
+
+            connectedCallback() {
+                const shadow = this.shadowRoot;
+                const dockContainer = shadow.getElementById('workspace-dock');
+                const aiDockContainer = shadow.getElementById('ai-dock');
+                
+                const defaultApps = [
+                    { id: 'app-calendar', name: 'Calendar', url: 'https://calendar.google.com', icon: 'https://ssl.gstatic.com/images/branding/product/1x/calendar_2020q4_48dp.png' },
+                    { id: 'app-gmail', name: 'Gmail', url: 'https://mail.google.com', icon: 'https://ssl.gstatic.com/images/branding/product/1x/gmail_2020q4_48dp.png' },
+                    { id: 'app-drive', name: 'Drive', url: 'https://drive.google.com', icon: 'https://ssl.gstatic.com/images/branding/product/1x/drive_2020q4_48dp.png' },
+                    { id: 'app-docs', name: 'Docs', url: 'https://docs.google.com', icon: 'https://ssl.gstatic.com/images/branding/product/1x/docs_2020q4_48dp.png' }
+                ];
+
+                const aiApps = [
+                    { id: 'ai-chatgpt', name: 'ChatGPT', url: 'https://chatgpt.com', icon: 'https://www.google.com/s2/favicons?sz=64&domain_url=https://chatgpt.com' },
+                    { id: 'ai-claude', name: 'Claude', url: 'https://claude.ai', icon: 'https://www.google.com/s2/favicons?sz=64&domain_url=https://claude.ai' },
+                    { id: 'ai-gemini', name: 'Gemini', url: 'https://gemini.google.com', icon: 'https://www.gstatic.com/images/branding/product/1x/gemini_48dp.png' }
+                ];
+
+                const launchApp = (app) => {
+                    const safeName = app.id.replace(/-/g, '');
+                    
+                    if (this.openWindows[safeName] && !this.openWindows[safeName].closed) {
+                        this.openWindows[safeName].focus();
+                        return;
+                    }
+
+                    const features = `width=1000,height=800,popup=yes,toolbar=no,menubar=no,location=no`;
+                    const newWin = window.open(app.url, safeName, features);
+
+                    if (newWin) {
+                        this.openWindows[safeName] = newWin;
+                        this.activeAppIds.add(app.id);
+                        this.updateIndicators(); // Refresh visual dots
+
+                        const timer = setInterval(() => {
+                            if (newWin.closed) {
+                                this.activeAppIds.delete(app.id);
+                                this.updateIndicators();
+                                clearInterval(timer);
+                            }
+                        }, 1000);
+                    }
+                };
+
+                this.updateIndicators = () => {
+                    const items = shadow.querySelectorAll('.dock-item');
+                    items.forEach(item => {
+                        const id = item.getAttribute('data-id');
+                        if (this.activeAppIds.has(id)) {
+                            item.classList.add('active');
+                        } else {
+                            item.classList.remove('active');
+                        }
+                    });
+                };
+
+                const renderItems = (container, apps) => {
+                    container.innerHTML = '';
+                    apps.forEach(app => {
+                        const item = document.createElement('div');
+                        item.className = 'dock-item';
+                        item.setAttribute('data-id', app.id);
+                        item.innerHTML = `<img src="${app.icon}" title="${app.name}">`;
+                        item.onclick = () => launchApp(app);
+                        container.appendChild(item);
+                    });
+                    this.updateIndicators();
+                };
+
+                renderItems(dockContainer, defaultApps);
+                renderItems(aiDockContainer, aiApps);
+
+                shadow.getElementById('os-search-form').onsubmit = (e) => {
+                    e.preventDefault();
+                    const q = e.target.q.value;
+                    if(q) launchApp({ id: 'search', url: `https://google.com/search?q=${encodeURIComponent(q)}` });
+                };
+            }
+        }
+        customElements.define('google-workspace-widget', GoogleWorkspaceWidget);
+    </script>
+</body>
+</html>
